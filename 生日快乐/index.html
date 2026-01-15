@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>U9 Cyber Birthday | 仰望星空</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/loaders/GLTFLoader.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/tween.js/18.6.4/tween.umd.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000000; font-family: 'Microsoft YaHei', sans-serif; }
+        #canvas-container { position: absolute; inset: 0; z-index: 1; }
+        .space-bg { position: fixed; inset: 0; background: #000000; z-index: 0; } 
+        
+        .permanent-title { position: fixed; top: 8%; left: 50%; transform: translateX(-50%); z-index: 50; text-align: center; pointer-events: none; }
+        .glow-text { color: #ff0000; font-size: 3.5rem; font-weight: 900; font-style: italic; text-shadow: 0 0 20px rgba(255,0,0,0.8), 0 0 40px rgba(255,0,0,0.4); letter-spacing: -2px; }
+
+        .overlay { position: absolute; inset: 0; z-index: 20; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; }
+        .interactive { pointer-events: auto; }
+        
+        .bottom-hint { position: fixed; bottom: 40px; left: 50%; transform: translateX(-50%); text-align: center; z-index: 40; width: 100%; }
+        .hint-main { color: #ff3333; font-weight: bold; font-size: 14px; text-shadow: 0 0 10px rgba(255,0,0,0.5); letter-spacing: 1px; }
+
+        #card-container { width: 320px; height: 460px; perspective: 1500px; display: none; opacity: 0; transition: all 0.8s; }
+        #card-inner { width: 100%; height: 100%; position: relative; transform-style: preserve-3d; transition: transform 0.8s; cursor: pointer; }
+        .card-face { position: absolute; width: 100%; height: 100%; backface-visibility: hidden; border-radius: 20px; border: 1px solid rgba(255, 0, 0, 0.4); background: #0a0000; box-shadow: 0 0 50px rgba(255, 0, 0, 0.3); }
+        .card-front { display: flex; flex-direction: column; align-items: center; justify-content: center; background: linear-gradient(135deg, #440000, #000); }
+        .card-back { transform: rotateY(180deg); padding: 30px; display: flex; flex-direction: column; justify-content: center; color: #ff3333; background: #0a0000; }
+        .is-flipped { transform: rotateY(180deg); }
+        
+        #video_input { position: fixed; top: 10px; right: 10px; width: 120px; height: 90px; object-fit: cover; border-radius: 10px; opacity: 0.2; transform: scaleX(-1); border: 1px solid #ff0000; z-index: 30; }
+    </style>
+</head>
+<body>
+
+    <div class="space-bg"></div>
+    
+    <div class="permanent-title">
+        <h1 class="glow-text">HAPPY BIRTHDAY</h1>
+        <p class="text-red-500/50 text-xs tracking-[1em] uppercase">Yangwang U9 Cyber Experience</p>
+    </div>
+
+    <audio id="bday-music" loop>
+        <source src="happy.mp3" type="audio/mpeg">
+    </audio>
+
+    <video id="video_input" class="hidden"></video>
+    <div id="canvas-container"></div>
+
+    <div class="bottom-hint">
+        <p id="hint-main" class="hint-main">初始化手势系统...</p>
+    </div>
+
+    <div id="ui-intro" class="overlay interactive">
+        <div class="text-center p-12 bg-black/80 backdrop-blur-xl rounded-[40px] border border-red-900/30">
+            <button onclick="startApp()" class="px-12 py-4 bg-red-700 text-white font-bold rounded-full hover:bg-red-600 transition-all shadow-[0_0_30px_rgba(220,38,38,0.5)]">
+                祝福礼到，请点击进入魔法世界查收
+            </button>
+        </div>
+    </div>
+
+    <div class="overlay">
+        <div id="card-container">
+            <div id="card-inner" class="interactive">
+                <div class="card-face card-front text-center p-4">
+                    <p class="text-white text-xs tracking-widest mb-2 opacity-60">EXCLUSIVE MESSAGE FOR YOU</p>
+                    <div class="w-16 h-1 bg-red-600 mx-auto"></div>
+                    <p class="text-red-500 mt-4 text-[14px] animate-bounce">OK 👌 触发魔法</p>
+                </div>
+                <div class="card-face card-back">
+                    <div id="typewriter" class="text-sm font-bold leading-relaxed italic whitespace-pre-line"></div>
+                </div>
+            </div>
+            <button onclick="closeCard()" class="mt-8 text-red-500 text-xs tracking-widest uppercase block mx-auto interactive pointer-events-auto">[ 返回 3D 视角 ]</button>
+        </div>
+    </div>
+
+    <script>
+        const CONFIG = {
+            modelUrl: 'u9.glb',
+            particleCount: 15000, 
+            wish: "超级驾驶员：\n\n祝你在人生的赛道上，\n始终保持 U9 般的极致爆发力。\n仰望星空，脚踏红尘；\n星辰大海，尽在掌握。\n\n生日快乐，未来可期！"
+        };
+
+        let scene, camera, renderer, particles;
+        let posIdle = [], posCar = [], posExplode = [];
+        let state = 'INTRO';
+        let targetRotation = { x: 0, y: 0 }, targetScale = 1.0;
+        let isTyping = false;
+        let currentFistState = false;
+        let hasRecognizedHand = false; // 标记是否已经识别到手掌
+
+        const fireworks = [];
+        const FIREWORK_COLORS = [0xff0000, 0x00ff00, 0x0000ff, 0xffff00, 0xff00ff, 0x00ffff, 0xffa500, 0x800080, 0xffc0cb];
+
+        function initScene() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(50, window.innerWidth/window.innerHeight, 0.1, 1000);
+            camera.position.set(0, 1, 8); 
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.setPixelRatio(window.devicePixelRatio);
+            document.getElementById('canvas-container').appendChild(renderer.domElement);
+
+            createRedParticles();
+            loadU9Data();
+            animate();
+            setInterval(launchFirework, 1500);
+        }
+
+        function createRedParticles() {
+            const geo = new THREE.BufferGeometry();
+            const posArr = new Float32Array(CONFIG.particleCount * 3);
+            for(let i=0; i<CONFIG.particleCount; i++) {
+                // 爆炸散开的位置 - 优化为圆球形态
+                const phi = Math.acos(-1 + (2 * i) / CONFIG.particleCount);
+                const theta = Math.sqrt(CONFIG.particleCount * Math.PI) * phi;
+                const r = 8 + Math.random() * 2;
+                posExplode.push(r * Math.cos(theta) * Math.sin(phi), r * Math.sin(theta) * Math.sin(phi) + 1.0, r * Math.cos(phi));
+                
+                // 初始漂浮位置
+                posArr[i*3] = (Math.random()-0.5)*15;
+                posArr[i*3+1] = (Math.random()-0.5)*15;
+                posArr[i*3+2] = (Math.random()-0.5)*15;
+                posIdle.push(posArr[i*3], posArr[i*3+1], posArr[i*3+2]);
+            }
+            geo.setAttribute('position', new THREE.BufferAttribute(posArr, 3));
+            particles = new THREE.Points(geo, new THREE.PointsMaterial({
+                color: 0xff0000, size: 0.02, transparent: true, blending: THREE.AdditiveBlending, opacity: 0.9
+            }));
+            scene.add(particles);
+        }
+
+        function loadU9Data() {
+            const loader = new THREE.GLTFLoader();
+            loader.load(CONFIG.modelUrl, (gltf) => {
+                let allPoints = [];
+                gltf.scene.traverse(n => {
+                    if(n.isMesh) {
+                        const attr = n.geometry.attributes.position;
+                        n.updateMatrixWorld();
+                        for(let i=0; i < attr.count; i++) {
+                            const v = new THREE.Vector3().fromBufferAttribute(attr, i);
+                            v.applyMatrix4(n.matrixWorld);
+                            allPoints.push(v.x, v.y, v.z);
+                        }
+                    }
+                });
+
+                const step = Math.floor(allPoints.length / (CONFIG.particleCount * 3)) || 1;
+                for(let i=0; i<CONFIG.particleCount; i++) {
+                    const idx = (i * step * 3) % (allPoints.length - 3);
+                    const sc = 1.2;
+                    posCar.push(allPoints[idx] * sc, allPoints[idx+1] * sc + 0.3, allPoints[idx+2] * sc);
+                }
+                document.getElementById('hint-main').innerText = "系统就绪，请点击进入";
+            });
+        }
+
+        function initHands() {
+            const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+            hands.setOptions({ maxNumHands: 1, modelComplexity: 1, minDetectionConfidence: 0.6, minTrackingConfidence: 0.6 });
+            
+            hands.onResults((res) => {
+                if (!res.multiHandLandmarks || res.multiHandLandmarks.length === 0) return;
+                const lm = res.multiHandLandmarks[0];
+
+                // --- 核心修改：一旦识别到手掌，立即从初始散乱状态聚合成车模 ---
+                if (!hasRecognizedHand && state === 'REVEAL') {
+                    hasRecognizedHand = true;
+                    morphTo(posCar, 1500, TWEEN.Easing.Quintic.Out);
+                    document.getElementById('hint-main').innerText = "🖐️ 手掌控制 ｜👊 能量散开 | 👌 开启贺卡";
+                }
+
+                if (state === 'REVEAL' || state === 'OPENED') {
+                    // 1. 旋转控制
+                    targetRotation.y = (lm[9].x - 0.5) * 4;
+                    targetRotation.x = (lm[9].y - 0.5) * 2;
+
+                    // 2. 距离放大逻辑 (优化映射范围，解决距离近时不灵敏问题)
+                    const handSize = Math.hypot(lm[0].x - lm[9].x, lm[0].y - lm[9].y);
+                    targetScale = THREE.MathUtils.mapLinear(handSize, 0.08, 0.45, 0.6, 2.8);
+
+                    // 3. 捏拳/张手逻辑判断 (检测指尖到掌心的距离)
+                    const tips = [8, 12, 16, 20];
+                    let totalDist = 0;
+                    tips.forEach(idx => totalDist += Math.hypot(lm[idx].x - lm[0].x, lm[idx].y - lm[0].y));
+                    const isFist = (totalDist / 4) < 0.14; // 调大阈值，靠近时更容易判定
+
+                    if (isFist !== currentFistState && state !== 'OPENED') {
+                        currentFistState = isFist;
+                        if(isFist) {
+                            document.getElementById('hint-main').innerText ;
+                            morphTo(posExplode, 800, TWEEN.Easing.Quadratic.Out);
+                        } else {
+                            document.getElementById('hint-main').innerText = "🖐️ 手掌控制 ｜👊 能量散开 | 👌 开启贺卡";
+                            morphTo(posCar, 1200, TWEEN.Easing.Cubic.Out);
+                        }
+                    }
+
+                    // 4. OK 手势触发贺卡
+                    const okPinch = Math.hypot(lm[4].x - lm[8].x, lm[4].y - lm[8].y);
+                    if(okPinch < 0.055 && lm[12].y < lm[10].y && state !== 'OPENED' && !isFist) {
+                        triggerEvolution();
+                    }
+                }
+            });
+
+            new Camera(document.getElementById('video_input'), {
+                onFrame: async () => { await hands.send({image: document.getElementById('video_input')}); }
+            }).start();
+        }
+
+        function triggerEvolution() {
+            state = 'OPENED';
+            document.getElementById('hint-main').innerText = "🖐️ 手掌控制 ｜👊 能量散开 | 👌 开启贺卡";
+            setTimeout(showCardUI, 500);
+        }
+
+        function showCardUI() {
+            const container = document.getElementById('card-container');
+            const inner = document.getElementById('card-inner');
+            container.style.display = 'block';
+            setTimeout(() => {
+                container.style.opacity = '1';
+                inner.classList.add('is-flipped');
+                startTypewriter();
+            }, 100);
+        }
+
+        function startTypewriter() {
+            if(isTyping) return;
+            isTyping = true;
+            const display = document.getElementById('typewriter');
+            display.innerHTML = "";
+            let i = 0;
+            function type() {
+                if(i < CONFIG.wish.length) {
+                    display.innerHTML += CONFIG.wish[i];
+                    i++;
+                    setTimeout(type, 60);
+                }
+            }
+            type();
+        }
+
+        function morphTo(targetArray, duration, easing) {
+            const curr = particles.geometry.attributes.position.array;
+            for(let i=0; i<CONFIG.particleCount; i++) {
+                new TWEEN.Tween(curr)
+                    .to({ [i*3]: targetArray[i*3], [i*3+1]: targetArray[i*3+1], [i*3+2]: targetArray[i*3+2] }, duration)
+                    .easing(easing)
+                    .onUpdate(() => particles.geometry.attributes.position.needsUpdate = true)
+                    .start();
+            }
+        }
+
+        function startApp() {
+            document.getElementById('ui-intro').classList.add('hidden');
+            document.getElementById('video_input').classList.remove('hidden');
+            document.getElementById('bday-music').play();
+
+            state = 'REVEAL';
+            initHands();
+            document.getElementById('hint-main').innerText = "正在搜寻魔法手势...";
+        }
+
+        function closeCard() {
+            document.getElementById('card-container').style.opacity = '0';
+            setTimeout(() => {
+                document.getElementById('card-container').style.display = 'none';
+                document.getElementById('card-inner').classList.remove('is-flipped');
+                state = 'REVEAL';
+                isTyping = false;
+            }, 800);
+        }
+
+        function launchFirework() {
+            const startX = (Math.random() - 0.5) * 10;
+            const targetY = 2 + Math.random() * 4;
+            const shellGeo = new THREE.BufferGeometry();
+            shellGeo.setAttribute('position', new THREE.BufferAttribute(new Float32Array([startX, -6, -5]), 3));
+            const shell = new THREE.Points(shellGeo, new THREE.PointsMaterial({ color: 0xffffff, size: 0.1 }));
+            scene.add(shell);
+            new TWEEN.Tween(shell.position).to({ y: targetY }, 1200).easing(TWEEN.Easing.Quadratic.Out).onComplete(() => {
+                scene.remove(shell);
+                explodeFirework(shell.position.x, shell.position.y, shell.position.z, FIREWORK_COLORS[Math.floor(Math.random()*FIREWORK_COLORS.length)]);
+            }).start();
+        }
+
+        function explodeFirework(x, y, z, color) {
+            const num = 100;
+            const pos = new Float32Array(num * 3);
+            const vels = [];
+            for (let i = 0; i < num; i++) {
+                pos[i*3]=x; pos[i*3+1]=y; pos[i*3+2]=z;
+                const a = Math.random()*Math.PI*2;
+                const p = Math.random()*Math.PI;
+                const s = 0.06 + Math.random()*0.06;
+                vels.push(s*Math.sin(p)*Math.cos(a), s*Math.sin(p)*Math.sin(a), s*Math.cos(p));
+            }
+            const geo = new THREE.BufferGeometry();
+            geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+            const explosion = new THREE.Points(geo, new THREE.PointsMaterial({ color: color, size: 0.05, transparent: true, blending: THREE.AdditiveBlending }));
+            scene.add(explosion);
+            fireworks.push({ explosion, vels, life: 1.0 });
+        }
+
+        function animate() {
+            requestAnimationFrame(animate);
+            TWEEN.update();
+            fireworks.forEach((fw, idx) => {
+                const p = fw.explosion.geometry.attributes.position.array;
+                for (let j = 0; j < p.length/3; j++) {
+                    p[j*3]+=fw.vels[j*3]; p[j*3+1]+=fw.vels[j*3+1]; p[j*3+2]+=fw.vels[j*3+2];
+                    fw.vels[j*3+1]-=0.0015;
+                }
+                fw.explosion.geometry.attributes.position.needsUpdate = true;
+                fw.life -= 0.012;
+                fw.explosion.material.opacity = fw.life;
+                if(fw.life<=0) { scene.remove(fw.explosion); fireworks.splice(idx,1); }
+            });
+            if (particles) {
+                if(state === 'REVEAL' || state === 'OPENED') {
+                    particles.rotation.y += (targetRotation.y - particles.rotation.y) * 0.1;
+                    particles.rotation.x += (targetRotation.x - particles.rotation.x) * 0.1;
+                    const s = particles.scale.x + (targetScale - particles.scale.x) * 0.1;
+                    particles.scale.set(s, s, s);
+                } else { particles.rotation.y += 0.005; }
+            }
+            renderer.render(scene, camera);
+        }
+
+        initScene();
+        window.onresize = () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        };
+    </script>
+</body>
+</html>
